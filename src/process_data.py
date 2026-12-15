@@ -14,41 +14,25 @@ np.random.seed(SEED)
 os.makedirs("data/processed", exist_ok=True)
 os.makedirs("data/raw", exist_ok=True)
 
-# 1. Загрузка 4 файлов корпуса Greco et al. (2024) из data/raw/
-df_h_legit = pd.read_csv("data/raw/human-generated/legit.csv")
-df_h_legit["text"] = (df_h_legit["subject"].fillna("") + " " + df_h_legit["body"].fillna("")).str.strip()
-df_h_legit["is_phishing"] = 0
-df_h_legit["source_type"] = "Human-Legit"
-
-df_h_phish = pd.read_csv("data/raw/human-generated/phishing.csv")
-df_h_phish["text"] = (df_h_phish["subject"].fillna("") + " " + df_h_phish["body"].fillna("")).str.strip()
-df_h_phish["is_phishing"] = 1
-df_h_phish["source_type"] = "Human-Phishing"
-
-df_l_legit = pd.read_csv("data/raw/llm-generated/legit.csv")
-df_l_legit["text"] = df_l_legit["text"].fillna("").str.strip()
-df_l_legit["is_phishing"] = 0
-df_l_legit["source_type"] = "LLM-Legit"
-
-rows_lp = []
-with open("data/raw/llm-generated/phishing.csv", "r", encoding="utf-8", errors="replace") as f:
-    for i, line in enumerate(f):
-        if i == 0 and line.lower().startswith("text"):
-            continue
-        line = line.strip()
-        if not line:
-            continue
-        m = re.match(r"^(.*),\s*(1(?:\.0)?)\s*$", line)
-        txt = m.group(1).strip().strip('"') if m else line.strip('"')
-        if len(txt) > 10:
-            rows_lp.append(txt)
-df_l_phish = pd.DataFrame({"text": rows_lp, "is_phishing": 1, "source_type": "LLM-Phishing"})
+def load_email_csv(path, label, src_name):
+    try:
+        d = pd.read_csv(path, on_bad_lines="skip")
+        c = {k.lower().strip(): k for k in d.columns}
+        if "subject" in c and "body" in c:
+            t = d[c["subject"]].fillna("").astype(str) + " " + d[c["body"]].fillna("").astype(str)
+            return pd.DataFrame({"text": t.str.strip(), "is_phishing": label, "source_type": src_name})
+        elif "text" in c and len(d) > 100:
+            return pd.DataFrame({"text": d[c["text"]].fillna("").astype(str).str.strip(), "is_phishing": label, "source_type": src_name})
+    except Exception:
+        pass
+    rows = [re.sub(r",\\s*[01](?:\\.0)?\\s*$", "", l.strip()).strip("\"") for i, l in enumerate(open(path, encoding="utf-8", errors="replace")) if not (i==0 and any(h in l.lower() for h in ["text,","subject,","body,"]))]
+    return pd.DataFrame({"text": [r for r in rows if len(r)>10], "is_phishing": label, "source_type": src_name})
 
 df = pd.concat([
-    df_h_legit[["text", "is_phishing", "source_type"]],
-    df_h_phish[["text", "is_phishing", "source_type"]],
-    df_l_legit[["text", "is_phishing", "source_type"]],
-    df_l_phish[["text", "is_phishing", "source_type"]],
+    load_email_csv("data/raw/human-generated/legit.csv", 0, "Human-Legit"),
+    load_email_csv("data/raw/human-generated/phishing.csv", 1, "Human-Phishing"),
+    load_email_csv("data/raw/llm-generated/legit.csv", 0, "LLM-Legit"),
+    load_email_csv("data/raw/llm-generated/phishing.csv", 1, "LLM-Phishing"),
 ], ignore_index=True)
 
 df = df[df["text"].str.len() > 5].drop_duplicates(subset=["text"]).reset_index(drop=True)
